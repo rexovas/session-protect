@@ -138,7 +138,7 @@ shows the essentials; the complete reference lives under `m` → Keys.
 | `ctrl+g` | AI find: describe a session, your chosen model ranks matches |
 | `ctrl+b` | build/refresh the semantic-search index (opt-in) |
 | `f` | facet filter: states, agents, accounts, models, modified window (`D` saves the account selection as the launch default) |
-| `i` or `enter` | inspect: overview · usage/cost · full transcript |
+| `i` or `enter` | inspect: overview · usage/cost · full transcript (`g`/`G` jump to its start/end) |
 | `o` | open: jump to a running session, or resume a closed one (new window or in place) |
 | `r` | restore/rescue a session; on a folder row, bulk-rescue its lost sessions |
 | `t` | transplant a session or project to another directory |
