@@ -225,12 +225,15 @@ type model struct {
 	execOnExit []string
 	notice     string
 	noticeErr  bool
-	fCursor    int
-	fOffset    int
-	sCursor    int
-	sOffset    int
-	aCursor    int
-	aOffset    int
+
+	sel     selection    // mouse selection (drag to copy)
+	screen  *screenCache // last frame, for reading a selection back
+	fCursor int
+	fOffset int
+	sCursor int
+	sOffset int
+	aCursor int
+	aOffset int
 
 	scanning bool      // a background rescan is in flight
 	lastScan time.Time // when the most recent background rescan started
@@ -380,7 +383,7 @@ func newModel(cfg config.Config) model {
 	if err != nil {
 		start = string(os.PathSeparator)
 	}
-	m := model{cfg: cfg, projects: projects, start: start, width: 100, height: 32}
+	m := model{cfg: cfg, projects: projects, start: start, width: 100, height: 32, screen: &screenCache{}}
 	m.homes = targets.Accounts()
 	m.applyDefaultAccounts()
 	m.root = NearestRoot(projects, start)
@@ -1006,8 +1009,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.hCursor, m.hOffset = 0, 0
 		return m, nil
 	case tea.KeyMsg:
+		m.sel = selection{} // any key clears a selection
 		return m.handleKey(msg)
 	case tea.MouseMsg:
+		if next, handled := m.handleMouseSelect(msg); handled {
+			return next, nil
+		}
 		switch msg.Button {
 		case tea.MouseButtonWheelUp:
 			if m.detail != nil {
@@ -2712,7 +2719,12 @@ func clampOffset(offset int, cursor int, page int) int {
 	return offset
 }
 
+// View draws the frame with any mouse selection highlighted.
 func (m model) View() string {
+	return m.highlight(m.frame())
+}
+
+func (m model) frame() string {
 	if m.detail != nil {
 		return m.detailView()
 	}

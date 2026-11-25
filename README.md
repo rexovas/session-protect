@@ -148,6 +148,7 @@ shows the essentials; the complete reference lives under `m` → Keys.
 | `+` | add the highlighted session (or all `space`-selected) to a group |
 | `v` | enter multi-select mode; `space` toggles, then `+` adds all selected to a group |
 | `m` | menu: stats · activity log · key reference |
+| drag | select text; releasing copies it to the clipboard (any key clears it). Option-drag in iTerm still uses the terminal's own selection |
 
 Folder rows show a **HEALTH** summary of everything beneath them:
 `ok`, `~N` stale, `!N` unbacked, `✝N` recoverable-from-backup, `✕N`
