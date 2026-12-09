@@ -1,6 +1,6 @@
 module github.com/rexovas/session-protect
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/charmbracelet/bubbletea v1.3.10
