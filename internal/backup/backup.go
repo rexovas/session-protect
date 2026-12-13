@@ -13,6 +13,7 @@ import (
 	"github.com/rexovas/session-protect/internal/fsplan"
 	"github.com/rexovas/session-protect/internal/human"
 	"github.com/rexovas/session-protect/internal/lock"
+	"github.com/rexovas/session-protect/internal/remote"
 	"github.com/rexovas/session-protect/internal/retention"
 	"github.com/rexovas/session-protect/internal/targets"
 	"github.com/rexovas/session-protect/internal/version"
@@ -36,6 +37,11 @@ type Result struct {
 	// Retention reports what the retention policy did to the repo's history
 	// after this backup, reported on the first target sharing the repo.
 	Retention string `json:"retention,omitempty"`
+	// Repacked reports that the repo's loose objects were packed after this
+	// backup; Push what happened pushing it to the configured remote. Both
+	// are reported on the first target sharing the repo.
+	Repacked bool   `json:"repacked,omitempty"`
+	Push     string `json:"push,omitempty"`
 }
 
 type Options struct {
@@ -204,6 +210,11 @@ func Execute(cfg config.Config, opts Options) ([]Result, error) {
 		}
 
 		results[indexes[0]].Retention = applyRetention(cfg, repo)
+		// Neither step can fail the backup: it is already committed.
+		if repacked, err := gitrepo.Repack(repo); err == nil {
+			results[indexes[0]].Repacked = repacked
+		}
+		results[indexes[0]].Push = pushRemote(cfg, repo)
 		head := gitrepo.Head(repo)
 		for _, i := range indexes {
 			results[i].Committed = committed
@@ -236,6 +247,24 @@ func applyRetention(cfg config.Config, repo string) string {
 		return "not applied: " + err.Error()
 	}
 	return fmt.Sprintf("kept %d of %d snapshots (%s)", plan.Kept, plan.Kept+plan.Dropped, keep)
+}
+
+// pushRemote pushes a committed backup to the configured remote and
+// records the outcome for doctor. It runs after every committing backup,
+// not only when this one committed, so a push that failed earlier (remote
+// down, machine offline) catches up on the next backup. A failure never
+// fails the backup; it is reported. Empty when no remote is configured.
+func pushRemote(cfg config.Config, repo string) string {
+	url := cfg.Remote.URLFor(repo)
+	if url == "" {
+		return ""
+	}
+	err := gitrepo.Push(repo, url)
+	remote.Record(repo, url, gitrepo.Head(repo), err)
+	if err != nil {
+		return "failed: " + err.Error()
+	}
+	return "pushed to " + url
 }
 
 // ensureEncryption enforces the configured encryption mode before any file is
@@ -304,6 +333,12 @@ func printResults(out io.Writer, results []Result, opts Options) {
 		}
 		if r.Retention != "" {
 			fmt.Fprintf(out, "    retention %s\n", r.Retention)
+		}
+		if r.Repacked {
+			fmt.Fprintln(out, "    repacked  history packed (every version kept)")
+		}
+		if r.Push != "" {
+			fmt.Fprintf(out, "    remote    %s\n", r.Push)
 		}
 		if r.KeyExported != "" {
 			fmt.Fprintln(out)

@@ -10,7 +10,8 @@ lets you browse and search everything you've ever discussed, and puts
 you back inside any session in one keystroke.
 
 Supports **Claude Code** and **OpenAI Codex** side by side. Local-first:
-no telemetry, no accounts, and your sessions never leave your machine.
+no telemetry, no accounts, and your sessions never leave your machine
+unless you point the backup at a git remote of your own.
 The only network call is an optional once-daily release check
 (`update.check = false` turns it off).
 
@@ -31,7 +32,11 @@ The only network call is an optional once-daily release check
   scheduled backups commit every file's final state *before* recording
   its removal — anything that ever existed is recoverable (within the
   retention window, when one is set)
-- Optional git-crypt encryption; daily scheduled backups
+- Optional git-crypt encryption; daily scheduled backups (macOS launchd,
+  Linux systemd)
+- Optional off-machine copy: each backup pushes to a git remote you
+  choose (your own server, a private repo), fast-forward only, so the
+  remote only ever gains history
 - A concurrent-session guard warns when the same session is opened twice
 
 **Explore**
@@ -111,7 +116,7 @@ Then wire up protection:
 ```sh
 sp backup                   # first full backup
 sp hook install             # realtime sync at every turn end (Claude Code)
-sp schedule install         # daily committing backup (macOS)
+sp schedule install         # daily committing backup (macOS, Linux)
 sp browse                   # the session explorer
 ```
 
@@ -246,7 +251,7 @@ sp codex-dirs [add PATH]      extra codex homes (accounts)
 sp transfer --to LABEL --project PATH [--recursive]
                               move sessions to another account
 sp shell-init zsh             `claude` and `codex` start on the folder's account
-sp schedule install           daily backup (macOS launchd)
+sp schedule install           daily backup (macOS launchd, Linux systemd)
 sp schedule reload            re-register it after replacing the binary
 sp retention [--dry-run]      bound backup history (see [retention])
 sp status | project status    machine-wide / per-project protection state
@@ -277,6 +282,18 @@ monthly = 6              #   snapshots fold into the oldest kept one
 
 [schedule]
 time = "12:00"           # daily backup, local time
+
+[remote]                 # optional: push each backup off the machine
+url = ""                 # any git URL, e.g. "ssh://git@host/me/sp-backup.git";
+                         # per-target topology: include {repo} (claude, codex)
+                         # Needs retention.keep = "all": pushes never rewrite
+                         # the remote's history. Plain repos push as-is and
+                         # stay small (history is stored as deltas).
+                         # git-crypt repos push encrypted, but every changed
+                         # transcript is stored whole on each snapshot and
+                         # nothing is ever pruned, so the remote (and the
+                         # local repo) grow by roughly the size of every
+                         # active session per backup. Watch the disk.
 
 [assist]                 # AI find backend
 backend = "auto"         # auto | ollama | claude | codex | none
@@ -321,7 +338,14 @@ enabled = true           # per-agent enable/source overrides
   after verification.
 - **Agent state is respected.** SessionProtect never rewrites agent
   history files; lost sessions stay marked lost even after recovery.
-- **Everything is local.** Sessions never leave your machine. AI find
+- **Everything is local** unless you configure `[remote]`. Sessions never
+  leave your machine otherwise; with a remote, each backup's history is
+  pushed there (encrypted only if the repo uses git-crypt). Pushes are
+  fast-forward only and never forced, a failed push never fails the
+  backup, and `sp doctor` warns when the remote falls behind. A remote
+  keeps every snapshot, so with git-crypt (which stores each changed
+  file whole) it grows quickly and without bound; plain repos stay
+  compact. AI find
   talks only to your own local ollama server or your own claude or
   codex CLI.
   The sole outbound call the tool ever makes is the release check

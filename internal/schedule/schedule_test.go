@@ -37,9 +37,9 @@ func TestRunArgHandling(t *testing.T) {
 	if code := Run([]string{"help"}, &out, &errOut); code != 0 {
 		t.Fatal("help should exit 0")
 	}
-	// Non-darwin platforms refuse before subcommand dispatch.
+	// Platforms without a scheduler refuse before subcommand dispatch.
 	want := 2
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		want = 1
 	}
 	if code := Run([]string{"bogus"}, &out, &errOut); code != want {
