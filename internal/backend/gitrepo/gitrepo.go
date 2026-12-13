@@ -1,12 +1,15 @@
 package gitrepo
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rexovas/session-protect/internal/fsplan"
 )
@@ -195,4 +198,85 @@ func output(repo string, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s: %v", strings.Join(args, " "), err)
 	}
 	return string(out), nil
+}
+
+// PushTimeout bounds one push. A first push of a large history over a LAN
+// takes minutes; anything stuck past this is an unreachable or hung remote.
+const PushTimeout = 30 * time.Minute
+
+// Push sends the current branch to url as a fast-forward. It never forces:
+// a remote whose history diverged (rewritten locally by retention, or
+// written by another machine) is reported, not overwritten, so the remote
+// can only ever gain history. Non-interactive: no prompts for passwords or
+// host keys, which would hang a scheduled backup.
+func Push(repo string, url string) error {
+	branch, err := output(repo, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		return fmt.Errorf("no current branch: %w", err)
+	}
+	branch = strings.TrimSpace(branch)
+	ctx, cancel := context.WithTimeout(context.Background(), PushTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", repo, "push", "--quiet", url, "HEAD:refs/heads/"+branch)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if os.Getenv("GIT_SSH_COMMAND") == "" {
+		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=20")
+	}
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("push timed out after %s", PushTimeout)
+	}
+	if err != nil {
+		text := strings.TrimSpace(string(out))
+		if strings.Contains(text, "non-fast-forward") || strings.Contains(text, "fetch first") || strings.Contains(text, "rejected") {
+			return fmt.Errorf("remote history has diverged from this backup; not overwriting it: %s", text)
+		}
+		return fmt.Errorf("git push: %v: %s", err, text)
+	}
+	return nil
+}
+
+// LooseBytes is the on-disk size of the repo's unpacked objects.
+func LooseBytes(repo string) (int64, error) {
+	out, err := output(repo, "count-objects", "-v")
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if value, ok := strings.CutPrefix(line, "size: "); ok {
+			kib, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+			if err != nil {
+				return 0, err
+			}
+			return kib * 1024, nil
+		}
+	}
+	return 0, fmt.Errorf("count-objects reported no size")
+}
+
+// RepackThreshold is how much unpacked data a repo may hold before Repack
+// packs it. Git's own automatic gc counts loose objects (6700 by default)
+// rather than their size, and transcripts are few, large files that are
+// rewritten whole on every snapshot, so a backup repo can hold many
+// gigabytes of loose copies without git ever packing them. Packing stores
+// each version as a delta against the last: an append-only transcript's
+// versions shrink to roughly what was appended.
+const RepackThreshold = 512 << 20
+
+// Repack packs the repo's history when its loose objects exceed the
+// threshold, keeping every commit and every version (only objects no
+// commit can reach, and older than git's two-week grace period, are
+// dropped). It reports whether it packed.
+func Repack(repo string) (bool, error) {
+	loose, err := LooseBytes(repo)
+	if err != nil {
+		return false, err
+	}
+	if loose < RepackThreshold {
+		return false, nil
+	}
+	if err := run(repo, "gc", "--quiet"); err != nil {
+		return false, err
+	}
+	return true, nil
 }

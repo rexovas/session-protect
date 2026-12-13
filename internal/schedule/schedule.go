@@ -23,8 +23,8 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) int {
 		usage(stdout)
 		return 0
 	}
-	if runtime.GOOS != "darwin" {
-		fmt.Fprintln(stderr, "scheduling is currently implemented for macOS only")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		fmt.Fprintln(stderr, "scheduling is implemented for macOS (launchd) and Linux (systemd) only")
 		return 1
 	}
 
@@ -32,6 +32,19 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "schedule failed: %v\n", err)
 		return 1
+	}
+
+	if runtime.GOOS == "linux" {
+		switch args[0] {
+		case "install":
+			return installSystemd(cfg, stdout, stderr)
+		case "reload":
+			return reloadSystemd(stdout, stderr)
+		case "status":
+			return statusSystemd(stdout)
+		case "uninstall":
+			return uninstallSystemd(stdout, stderr)
+		}
 	}
 
 	switch args[0] {
@@ -305,10 +318,13 @@ type Agent struct {
 
 var lastExitPattern = regexp.MustCompile(`(?m)^\s*last exit code = (-?\d+)`)
 
-// Inspect reports the backup agent's state. Off macOS it reports nothing
-// installed.
+// Inspect reports the backup agent's state: the launchd agent on macOS,
+// the systemd user timer on Linux, nothing installed elsewhere.
 func Inspect() Agent {
 	var agent Agent
+	if runtime.GOOS == "linux" {
+		return inspectSystemd()
+	}
 	if runtime.GOOS != "darwin" {
 		return agent
 	}

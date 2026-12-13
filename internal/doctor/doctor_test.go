@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"errors"
+	"github.com/rexovas/session-protect/internal/remote"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,5 +98,30 @@ func TestCodexDaemonChecks(t *testing.T) {
 	checks := codexDaemonChecks()
 	if len(checks) != 1 || checks[0].Status != "warn" || !strings.Contains(checks[0].Warning, "CODEX_HOME="+acme+" codex app-server daemon update --from-cli -y") {
 		t.Fatalf("checks = %+v", checks)
+	}
+}
+
+func TestRemoteCheck(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	url := "t-1000:all.git"
+	cases := []struct {
+		name   string
+		state  remote.State
+		pushed bool
+		status string
+	}{
+		{"never pushed", remote.State{}, false, "warn"},
+		{"remote changed since last push", remote.State{URL: "old:all.git", LastSuccess: now}, true, "warn"},
+		{"only failures", remote.State{URL: url, LastAttempt: now, LastError: "unreachable"}, true, "warn"},
+		{"pushed recently", remote.State{URL: url, LastAttempt: now, LastSuccess: now.Add(-time.Hour)}, true, "ok"},
+		{"latest attempt failed", remote.State{URL: url, LastAttempt: now, LastError: "unreachable", LastSuccess: now.Add(-time.Hour)}, true, "warn"},
+		{"behind", remote.State{URL: url, LastAttempt: now.Add(-48 * time.Hour), LastSuccess: now.Add(-48 * time.Hour)}, true, "warn"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := remoteCheck("remote all", url, c.state, c.pushed, now); got.Status != c.status {
+				t.Fatalf("status = %s (%s), want %s", got.Status, got.Warning, c.status)
+			}
+		})
 	}
 }
