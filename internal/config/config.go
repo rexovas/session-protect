@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
 
@@ -24,6 +25,7 @@ type Config struct {
 	Assist     Assist                  `toml:"assist" json:"assist"`
 	Update     Update                  `toml:"update" json:"update"`
 	Accounts   Accounts                `toml:"accounts" json:"accounts"`
+	Remote     Remote                  `toml:"remote" json:"remote"`
 	Targets    map[string]TargetConfig `toml:"targets" json:"targets"`
 }
 
@@ -54,6 +56,25 @@ type Accounts struct {
 	// the client has no home for that agent (say, a claude dir but no codex
 	// home). Off, the agent runs on the default home with a warning.
 	RequireClientHome bool `toml:"require_client_home" json:"require_client_home"`
+}
+
+// Remote is an optional git remote each committing backup is pushed to,
+// so the backup survives the loss of this machine. Pushes only ever
+// fast-forward: the remote gains history and never loses it.
+type Remote struct {
+	// URL is any git URL (ssh://..., host:path, a local path). With the
+	// per-target topology, where each target has its own repo, it must contain
+	// "{repo}", replaced by the repo's directory name (claude, codex...).
+	URL string `toml:"url" json:"url,omitempty"`
+}
+
+// URLFor is the remote URL for the backup repo at repoPath, or "" when no
+// remote is configured.
+func (r Remote) URLFor(repoPath string) string {
+	if r.URL == "" {
+		return ""
+	}
+	return strings.ReplaceAll(r.URL, "{repo}", filepath.Base(repoPath))
 }
 
 type Update struct {
@@ -225,6 +246,16 @@ func (c Config) validate() error {
 	}
 	if _, _, err := c.Schedule.Clock(); err != nil {
 		return err
+	}
+	if c.Remote.URL != "" {
+		if c.Topology == "per-target" && !strings.Contains(c.Remote.URL, "{repo}") {
+			return fmt.Errorf("remote.url must contain {repo} with the per-target topology, or every target's repo would push to the same place")
+		}
+		// Retention rewrites history, and the remote only ever fast-forwards,
+		// so every push after the first pruning would be refused.
+		if keep := c.EffectiveKeep(); keep != "all" {
+			return fmt.Errorf("remote.url requires retention.keep = \"all\" (it is %q): pushes never overwrite the remote's history, and retention rewrites it", keep)
+		}
 	}
 	switch c.Assist.Backend {
 	case "auto", "ollama", "claude", "codex", "none", "":

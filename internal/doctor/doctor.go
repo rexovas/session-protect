@@ -14,6 +14,7 @@ import (
 	"github.com/rexovas/session-protect/internal/assist"
 	"github.com/rexovas/session-protect/internal/config"
 	"github.com/rexovas/session-protect/internal/hook"
+	"github.com/rexovas/session-protect/internal/remote"
 	"github.com/rexovas/session-protect/internal/schedule"
 	"github.com/rexovas/session-protect/internal/targets"
 )
@@ -75,8 +76,9 @@ func Checks() []Check {
 		checks = append(checks, check)
 	}
 	checks = append(checks, codexDaemonChecks()...)
+	checks = append(checks, remoteChecks(time.Now())...)
 
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 		checks = append(checks, scheduleCheck(schedule.Inspect(), lastBackup(), time.Now()))
 	}
 
@@ -144,6 +146,57 @@ func lastBackup() time.Time {
 		}
 	}
 	return newest
+}
+
+// remoteChecks reports, for each backup repo, whether its off-machine copy
+// is keeping up. Nothing when no remote is configured.
+func remoteChecks(now time.Time) []Check {
+	cfg, err := config.Load()
+	if err != nil || cfg.Remote.URL == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var checks []Check
+	for _, target := range targets.DetectAll() {
+		repo, _ := cfg.RepoFor(target.Name)
+		if seen[repo] {
+			continue
+		}
+		seen[repo] = true
+		state, pushed := remote.Load(repo)
+		checks = append(checks, remoteCheck("remote "+filepath.Base(repo), cfg.Remote.URLFor(repo), state, pushed, now))
+	}
+	return checks
+}
+
+// remoteCheck judges one repo's push record: never pushed, failing, or
+// behind by more than a day (the daily backup pushes, so a working remote
+// is never older than that).
+func remoteCheck(name string, url string, state remote.State, pushed bool, now time.Time) Check {
+	check := Check{Name: name, Status: "ok", Detail: url}
+	switch {
+	case !pushed || state.URL != url:
+		check.Status = "warn"
+		check.Warning = "not pushed yet; the next backup pushes (or run: session-protect backup)"
+		return check
+	case state.LastSuccess.IsZero():
+		check.Status = "warn"
+		check.Warning = "never pushed successfully; last attempt: " + state.LastError
+		return check
+	}
+	check.Detail = url + "  last push " + state.LastSuccess.Format("2006-01-02 15:04")
+	var problems []string
+	if state.LastError != "" {
+		problems = append(problems, "last attempt failed: "+state.LastError)
+	}
+	if now.Sub(state.LastSuccess) > staleAfter {
+		problems = append(problems, "off-machine copy is behind since "+state.LastSuccess.Format("2006-01-02"))
+	}
+	if len(problems) > 0 {
+		check.Status = "warn"
+		check.Warning = strings.Join(problems, "; ")
+	}
+	return check
 }
 
 func commandCheck(name string, versionCommand string) Check {

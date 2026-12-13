@@ -154,3 +154,41 @@ func TestEffectiveKeep(t *testing.T) {
 		t.Fatal("an unknown retention.keep must be rejected")
 	}
 }
+
+func TestRemoteValidation(t *testing.T) {
+	cases := []struct {
+		name    string
+		toml    string
+		wantErr bool
+	}{
+		{"combined remote", "[remote]\nurl = \"nas-01:backups/all.git\"\n", false},
+		{"per-target needs placeholder", "topology = \"per-target\"\n[remote]\nurl = \"nas-01:backups/x.git\"\n", true},
+		{"per-target with placeholder", "topology = \"per-target\"\n[remote]\nurl = \"nas-01:backups/{repo}.git\"\n", false},
+		{"retention rewrites history", "[retention]\nkeep = \"policy\"\n[remote]\nurl = \"nas-01:b.git\"\n", true},
+		{"git-crypt defaults to policy", "[encryption]\nmode = \"git-crypt\"\n[remote]\nurl = \"nas-01:b.git\"\n", true},
+		{"git-crypt keeping everything", "[encryption]\nmode = \"git-crypt\"\n[retention]\nkeep = \"all\"\n[remote]\nurl = \"nas-01:b.git\"\n", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(c.toml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("SESSION_PROTECT_CONFIG", path)
+			_, err := Load()
+			if (err != nil) != c.wantErr {
+				t.Fatalf("Load() error = %v, wantErr %v", err, c.wantErr)
+			}
+		})
+	}
+}
+
+func TestRemoteURLFor(t *testing.T) {
+	remote := Remote{URL: "ssh://git@git.example:2222/me/sp-{repo}.git"}
+	if got := remote.URLFor("/root/claude"); got != "ssh://git@git.example:2222/me/sp-claude.git" {
+		t.Fatalf("URLFor = %q", got)
+	}
+	if got := (Remote{}).URLFor("/root/all"); got != "" {
+		t.Fatalf("URLFor without a remote = %q, want empty", got)
+	}
+}
