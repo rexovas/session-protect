@@ -1047,14 +1047,44 @@ func (m *model) scrollTail(delta int) {
 		return
 	}
 	limit := max(0, len(m.tailLines)-3)
-	if delta > 0 && m.tailOffset >= limit && m.detail != nil &&
-		m.detailData.TranscriptTotal > len(m.detailData.Transcript) && m.detail.State != "LOST" {
-		m.tailKeep *= 4
-		m.detailData = LoadDetailKeep(*m.detail, m.tailKeep)
-		m.buildTailLines()
+	if delta > 0 && m.tailOffset >= limit && m.moreTranscript() {
+		m.loadMoreTranscript(m.tailKeep * 4)
 		limit = max(0, len(m.tailLines)-3)
 	}
 	m.tailOffset = max(0, min(m.tailOffset+delta, limit))
+}
+
+// moreTranscript reports whether earlier messages exist beyond what's loaded.
+func (m *model) moreTranscript() bool {
+	return m.detail != nil && m.detail.State != "LOST" &&
+		m.detailData.TranscriptTotal > len(m.detailData.Transcript)
+}
+
+// loadMoreTranscript reloads keeping the last keep messages, holding the
+// view where it was: the position counts lines from the bottom and the
+// new lines arrive above, so the same offset shows the same lines.
+func (m *model) loadMoreTranscript(keep int) {
+	offset := m.tailOffset
+	m.tailKeep = keep
+	m.detailData = LoadDetailKeep(*m.detail, m.tailKeep)
+	m.buildTailLines()
+	m.tailOffset = min(offset, max(0, len(m.tailLines)-3))
+}
+
+// scrollTailTo jumps to the start of the transcript (loading all of it)
+// or back to the newest line.
+func (m *model) scrollTailTo(top bool) {
+	if m.detailTab != 2 {
+		return
+	}
+	if !top {
+		m.tailOffset = 0
+		return
+	}
+	if m.moreTranscript() {
+		m.loadMoreTranscript(m.detailData.TranscriptTotal)
+	}
+	m.tailOffset = max(0, len(m.tailLines)-3)
 }
 
 func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -1087,6 +1117,10 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.scrollTail(10)
 		case "pgdown":
 			m.scrollTail(-10)
+		case "g", "home":
+			m.scrollTailTo(true)
+		case "G", "end":
+			m.scrollTailTo(false)
 		}
 		return m, nil
 	}
@@ -4170,7 +4204,7 @@ func (m model) detailView() string {
 		return m.pinBottomBare(b.String(), "o open · r rescue · tab switch · i/esc close")
 	case 2:
 		m.renderTail(&b, max(4, m.height-6))
-		return m.pinBottomBare(b.String(), "↑/↓ scroll · o open · r rescue · tab switch · i/esc close")
+		return m.pinBottomBare(b.String(), "↑/↓ scroll · g/G start/end · o open · r rescue · tab switch · i/esc close")
 	}
 	m.overviewTab(&b, session)
 	return m.pinBottomBare(b.String(), "o open · r rescue · tab switch · i/esc close")
